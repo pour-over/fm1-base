@@ -296,6 +296,12 @@ import lz4blk  # noqa: E402
 
 APP_XIP = 0x02000120                # app.bin offset 0 in the XIP map; the SPL jumps here
 APP_SLOT = fm1pkg_make.APP_SLOT
+# --board mke: the EROK MKE-P37 (the M-VAVE SMK-37 family's keyboard; boards/smk37): its pins, its flash map, its identity.
+# The FM-1's build stays as it was, byte for byte
+BOARD = "fm1"
+BOARD_DEFS = []                     # the compiler's -D for the board (app and loader)
+BOARD_INC = []                      # its headers, before boards/fm1
+SMK_MODEL = "MKE-P37"
 LOADER_LOAD = 0x01C0A800
 LOADER_NAME = b"usb_hid_ota.bin"    # the file name the SPL looks for
 DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
@@ -532,7 +538,7 @@ def ldr_wrap(image):
 def build_loader():
     LDR.mkdir(parents=True, exist_ok=True)
     src = BSP / "loader"
-    flags = [*CFLAGS, *inc(BSP / "chip", BSP / "boards" / "fm1")]
+    flags = [*CFLAGS, *BOARD_DEFS, *inc(BSP / "chip", *BOARD_INC, BSP / "boards" / "fm1")]
     tc_all(("cc", "-c", src / "crt0_ldr.S", "-o", LDR / "crt0_ldr.o"),
            ("cc", *flags, "-c", src / "loader.c", "-o", LDR / "loader.o"))
     elf = LDR / "loader.elf"
@@ -817,7 +823,7 @@ def cpu2_stack_flags():
 
 
 def build_app():
-    flags = [*CFLAGS, *FPU, *inc(BSP / "chip", BSP / "boards" / "fm1", SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
+    flags = [*CFLAGS, *FPU, *BOARD_DEFS, *inc(BSP / "chip", *BOARD_INC, BSP / "boards" / "fm1", SRC / "device", SRC / "include", SRC / "lib", APP, GEN,
                                  *(APP / d for d in CONF.get("include", []) + CONF.get("device_include", [])))]
     if BLE and OWN:                               # the own stack: its units in the unity build (device/bt_own.c)
         flags += ["-DFM1B_BLE=1", "-DFM1B_BLE_OWN=1", *inc(SRC / "bt" / "ble", SRC / "bt" / "br")]
@@ -1256,7 +1262,7 @@ def mmio_check():
         s = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), s, flags=re.S)
         return re.sub(r"//[^\n]*", "", s)
     defs = {}
-    for h in sorted([*(BSP / "chip").glob("*.h"), *(BSP / "boards" / "fm1").glob("*.h")]):
+    for h in sorted([*(BSP / "chip").glob("*.h"), *(BSP / "boards" / "fm1").glob("*.h"), *(BSP / "boards" / "smk37").glob("*.h")]):
         for m in re.finditer(r"^#define\s+(\w+)(?:\([^)]*\))?\s+(.*)$", strip(h.read_text()), re.M):
             defs[m.group(1)] = m.group(2)
     regs = {n for n, b in defs.items() if re.search(r"\bvolatile\b", b)}
@@ -1683,8 +1689,25 @@ def build_rfm1():
     return 0
 
 
+def mke_conf(conf):
+    """--board mke: the app's fm1.toml for the EROK MKE-P37. Its own pins replace the FM-1's: no headphone switch (PB5 is
+    the screen's D/C), no TRS MIDI (PH8 is a key-matrix line), no MASTER knob; the panel's own setup is the keyboard's
+    (lcd.c). No Bluetooth yet: the radio's calibration and its BTIF page are elsewhere on this flash, untried. The
+    identity is the keyboard's model with the app's digits (id_prefix FM-1_71 -> MKE-P37_71): M-UPGRADE and the installers
+    take a package only for its own model. mke_usb_product / mke_id_prefix in fm1.toml say it otherwise"""
+    global BOARD_DEFS, BOARD_INC
+    for key in ("ble", "bt_audio", "headphones", "lcd_panel", "mirror", "msc", "usb_host", "resources"):
+        conf[key] = False
+    prefix = conf.get("id_prefix", "FM-1_0")
+    conf["id_prefix"] = conf.get("mke_id_prefix", SMK_MODEL + "_" + prefix.split("_", 1)[-1])
+    conf["usb_product"] = conf.get("mke_usb_product", (conf.get("name") or "FM1BASE").upper() + " " + SMK_MODEL)
+    BOARD_DEFS = ["-DFM1B_SMK=1", f'-DSMK_MODEL="{SMK_MODEL}"', "-DFM1B_TRS=0", "-DLCD_BAUD=1u"]
+    BOARD_INC = [BSP / "boards" / "smk37"]
+
+
 def main():
     global PRODUCT, VERSION, RELEASE, APP, OUT, GEN, LDR, ROOT, CONF, NAME, BLE, OWN, WIFI, CPU2, STEM
+    global BOARD, BOARD_DEFS, BOARD_INC, APP_SLOT
     ap = argparse.ArgumentParser()
     ap.add_argument("app", type=Path, help="the app's directory (with fm1.toml)")
     ap.add_argument("--release", metavar="X.Y[.Z]", help="release build: identity id_prefix + XXYYZZ, version string X.Y[.Z]")
@@ -1693,9 +1716,16 @@ def main():
     ap.add_argument("--host", action="store_true", help="build the host simulator instead of the firmware")
     ap.add_argument("--web", action="store_true", help="build the browser emulator instead of the firmware")
     ap.add_argument("--rfm1", action="store_true", help="build an .rfm1 (host apps) instead of the firmware")
+    ap.add_argument("--board", choices=("fm1", "mke"), default=os.environ.get("BOARD", "fm1"),
+                    help="fm1 (the default) or mke: the EROK MKE-P37 keyboard (build/mke/)")
     a = ap.parse_args()
     APP = a.app.resolve()
     CONF = read_conf(APP / "fm1.toml")
+    BOARD = a.board
+    if BOARD == "mke":
+        if a.host or a.web or a.rfm1:
+            raise SystemExit("build: --board mke builds the firmware only (the simulator and the emulator are the FM-1's)")
+        mke_conf(CONF)
     NAME = CONF.get("name", APP.name).lower()
     BLE = bool(CONF.get("ble")) and not a.no_ble
     OWN = BLE and CONF.get("ble_stack", "jieli") == "own"
@@ -1705,13 +1735,14 @@ def main():
     CPU2 = (bool(CONF.get("cpu2")) and os.environ.get("FM1B_CPU2") != "0") or os.environ.get("FM1B_CPU2") == "1"
     if BLE and WIFI:
         raise SystemExit("fm1.toml: ble and wifi together are not supported yet (one radio a build; --no-ble for WiFi)")
-    STEM = NAME + ("-usb" if CONF.get("ble") and not BLE else "")
-    OUT = APP / "build"
+    STEM = NAME + ("-usb" if CONF.get("ble") and not BLE else "") + ("-mke" if BOARD == "mke" else "")
+    OUT = APP / "build" / ("mke" if BOARD == "mke" else "")
     GEN, LDR = OUT / "gen", OUT / "loader"
     ROOT = Path(os.path.commonpath([SRC, APP]))
     prefix = CONF.get("id_prefix", "FM-1_0")
-    if not re.fullmatch(r"FM-1_\d+", prefix):
-        raise SystemExit(f"fm1.toml id_prefix {prefix!r}: FM-1_ and digits only (the update tools parse it)")
+    model = SMK_MODEL if BOARD == "mke" else "FM-1"
+    if not re.fullmatch(re.escape(model) + r"_\d+", prefix):
+        raise SystemExit(f"fm1.toml id_prefix {prefix!r}: {model}_ and digits only (the update tools parse it)")
     PRODUCT = prefix + "00"
     name = STEM + ".fwsc"
     if a.release:
@@ -1732,12 +1763,15 @@ def main():
     have = firmware_json.parts(CONF, BLE, OWN, WIFI, CPU2, touch, words)
     fw_json = firmware_json.dumps(firmware_json.make(CONF, NAME, firmware_json.display_name(CONF, APP), have,
                                                      app_dir=APP))
-    for f in firmware_json.targets(APP, no_ble=bool(CONF.get("ble")) and not BLE):
-        firmware_json.write(f, fw_json)        # (docs/FIRMWARE-JSON.md; a file already so is left alone)
+    for f in firmware_json.targets(APP, no_ble=bool(CONF.get("ble")) and not BLE) if BOARD == "fm1" else ():
+        firmware_json.write(f, fw_json)        # (docs/FIRMWARE-JSON.md; a file already so is left alone; the FM-1's only)
     if a.host or a.web or a.rfm1:
         generate()
         return build_host() if a.host else build_web() if a.web else build_rfm1()
     fm1pkg_make.SDK = a.sdk
+    if BOARD == "mke":
+        fm1pkg_make.set_board("smk37")         # the SMK-37 family's flash table (tools/fm1pkg_make.py)
+        APP_SLOT = fm1pkg_make.APP_SLOT
     for rel, sha in SDK_SHA256.items():          # fail early without the SDK
         if hashlib.sha256(fm1pkg_make.sdk_file(rel)).hexdigest() != sha:
             print(f"warning: SDK {rel} differs from AC79NN_SDK_V1.2.1; the package will not match the reference")
@@ -1773,7 +1807,10 @@ def main():
     print(f"loader   {LDR / 'ota.bin'}  {len(ota)} B")
     print(f"package  {OUT / name}  {len(pkg)} B, identity {PRODUCT}")
     print(f"build    {build_id():08X}  (FM1B_BUILD: the build a crash record names, fm1_remote.py crashes)")
-    print(f"about    {firmware_json.targets(APP, no_ble=bool(CONF.get('ble')) and not BLE)[0]}  (for firmware hubs)")
+    if BOARD == "fm1":
+        print(f"about    {firmware_json.targets(APP, no_ble=bool(CONF.get('ble')) and not BLE)[0]}  (for firmware hubs)")
+    else:
+        print(f"board    {SMK_MODEL}: install with tools/fm1_install.py {OUT / name} --port {SMK_MODEL}")
     return 0
 
 

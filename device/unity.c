@@ -33,6 +33,10 @@
  *   FM1B_CACHE_RAM 0        data-cache ways as RAM, 2, 4 or 7 (fm1.toml cache_ram_ways: plat_cache_ram, felucca-bsp's
  *                           fm1_cache_ram.h; set and tested in fm1_cstart, main_fm1.c) */
 #include <stdint.h>
+#ifndef FM1B_SMK
+#define FM1B_SMK 0                /* 1: the M-VAVE SMK-37 family's board, the EROK MKE-P37 (tools/build.py --board mke;
+                                   * felucca-bsp boards/smk37: its keys, pads, faders, wheels, screen pins, flash map) */
+#endif
 #include "plat.h"
 #include "app.h"                  /* first: the scan's hooks below may call the app */
 #ifdef APP_TOUCH
@@ -82,12 +86,32 @@
 #define FM1B_T5_APP_DIV (FM1B_T5_HZ / 1000)
 #define FM1B_T5_WRAP (FM1B_T5_HZ == 2000 ? 2 : 10)   /* a multiple of the three */
 #define FM1B_T5_LATE_US (3000000u / FM1B_T5_HZ)       /* a gap of over 3 ticks: the tick held up (300 us at 10 kHz) */
+#if FM1B_SMK
+/* The SMK-37 family: DUELL's input driver (GPL-3.0: a build with it is GPL-3.0 as a whole) keeps fm1_input.h's API and
+ * reads the keyboard's 37 keys, 18 buttons, 8 encoders, 16 pads, 4 faders and 2 wheels; the panel on other pins; the
+ * flash map of its stock package. No headphone switch, TRS MIDI or MASTER knob: those FM-1 pins are other lines here */
+#if FM1B_HEADPHONES || FM1B_TRS
+#error "FM1B_SMK: no headphone switch (PB5 is the panel's D/C) and no TRS MIDI (PH8 is a key-matrix line)"
+#endif
+#include "smk_input.h"
+#include "fm1_timer.h"
+#define FM1_AUDIO_PLL_CHECK 0     /* the keyboard's boot loader sets the audio clock (DUELL plays on it unchecked) */
+#include "fm1_audio.h"
+#include "smk_lcd_hw.h"
+#include "smk_flash_map.h"
+#define FM1_FLASH_PLAIN_LO SMK_APP_HI                       /* the plaintext XIP window from the app area's end */
+#define FM1_FLASH_WRITE_REGIONS(X) X(SMK_OTA_LO, SMK_OTA_HI) X(SMK_STORE_LO, SMK_STORE_HI)
+#define FL_STORE_OK(off, n) FL_IN(off, n, SMK_STORE_LO, SMK_STORE_HI)
+/* any 1 MiB SPI NOR (capacity code 0x14): the keyboard's part is not the FM-1's, and an update needs the flash */
+#define FM1B_FLASH_JEDEC_OK(id) (((id) & 0xFFu) == 0x14u && ((id) >> 16) != 0u && ((id) >> 16) != 0xFFu)
+#else
 #include "fm1_input.h"
 #include "fm1_timer.h"
 #include "fm1_audio.h"
 #include "fm1_adc.h"
 #include "fm1_jack.h"               /* the headphone jack's switch (PB5): plat_headphones */
 #include "fm1_lcd_hw.h"
+#endif
 #if FM1B_WIFI || FM1B_BLE
 #define FL_UID 1                          /* the flash's unique ID: the WiFi MAC, the Bluetooth name (plat_chip_uid) */
 #endif
@@ -200,7 +224,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
 #include "usb.c"
 #include "console.c"              /* the USB serial console's bytes for the app (plat_console_*, FM1B_CDC) */
 #ifndef FM1B_TRS
-#define FM1B_TRS 1
+#define FM1B_TRS !FM1B_SMK
 #endif
 #if FM1B_TRS
 #include "midi_uart.c"
@@ -246,6 +270,14 @@ struct bootguard_s { uint32_t magic, failed, pending; };
 extern struct bootguard_s bootguard;
 /* (no OTA_FLASH_ID: the identity reply's bytes 24..26 stay 0. Installers that strip only trailing zeros, as The
  * Firmware Hub's, take a reply with the flash ID for no FM-1 at all: "No FM-1 found", 2026-11-06) */
+#if FM1B_SMK
+static uint32_t smk_jedec;        /* the keyboard's flash part, read at boot: in the identity reply (tools/fm1_install.py
+                                   * --info shows it), not an FM-1's, so no FM-1 installer is misled */
+#define OTA_FLASH_ID() smk_jedec
+#define OTA_AREA SMK_OTA_LO       /* the staging below the calibration (smk_flash_map.h) */
+#define OTA_PARM_ID "ota-" SMK_MODEL "_016"   /* the loader's USB identity, the model's (as DUELL's) */
+_Static_assert(SMK_OTA_LO + 0x5000u == SMK_OTA_HI, "SMK: ota.c's staging is 5 sectors");
+#endif
 #include "ota.c"
 static uint32_t ota_now_ms(void) { return fm1_ms; }
 static void ota_idle(void) { fm1_wdt_feed(); }

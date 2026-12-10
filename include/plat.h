@@ -78,6 +78,16 @@ int plat_headphones(void);             /* the headphone jack's switch (PB5: 0 wi
  * ones off, 1 low, 2 high. Bit NB in buttons / dim_buttons is PLAY's second, green LED */
 void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t dim_keys, int glow);
 #define LED_PLAY_GREEN (1u << NB)
+#ifndef FM1B_SMK
+#define FM1B_SMK 0                            /* 1: the SMK-37 family's board (the EROK MKE-P37; tools/build.py --board mke) */
+#endif
+#if FM1B_SMK
+/* the SMK-37 family (the EROK MKE-P37, fm1-base's --board mke): all 37 keys, bit k = key k (0 the lowest C, C3 at the
+ * stock octave), and the velocity of each key's last press, 1..127 */
+#define PLAT_KEYS37 37u
+uint64_t plat_keys37(void);
+uint32_t plat_key_vel(uint32_t k);
+#endif
 /* a third level, between the glow and lit (~12 % of lit; ~8 % with glow 1): these buttons and keys, unless lit, until
  * the next call (0, 0: none). Call it after plat_lights each time the lights change */
 void plat_lights_mid(uint32_t buttons, uint32_t keys);

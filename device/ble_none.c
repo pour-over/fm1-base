@@ -29,3 +29,22 @@ int plat_ble_device(void) { return BLE_DEV_OFF; }
 int plat_ble_passkey(void) { return -1; }
 #include "ble_peers_none.c"
 void plat_ble_enable(int on) { (void)on; }
+
+/* Bluetooth audio's calls (plat.h plat_bta_*), with no radio: nothing found, nothing known, never streaming. For an app
+ * that offers it on a board or build without it (fm1-base's SMK build, --board mke; an FM-1 build --no-ble) */
+void plat_bta_on(int on) { (void)on; }
+void plat_bta_scan(int on) { (void)on; }
+int plat_bta_found(int i, char *name) { (void)i; if (name) name[0] = 0; return 0; }
+int plat_bta_known(int i, char *name) { (void)i; if (name) name[0] = 0; return 0; }
+void plat_bta_pick(int i) { (void)i; }
+int plat_bta_reconnect(int i) { (void)i; return -1; }
+void plat_bta_forget(int i) { (void)i; }
+void plat_bta_hangup(void) {}
+int plat_bta_state(void) { return PLAT_BTA_OFF; }
+void plat_bta_output(int to_device) { (void)to_device; }
+int plat_bta_out_device(void) { return 1; }
+int plat_bta_lost(void) { return PLAT_BTA_LOST_NONE; }
+int plat_bta_timed_out(void) { return 0; }
+int32_t plat_bta_latency_us(void) { return -1; }
+uint32_t plat_bta_mem_bytes(void) { return 0; }
+int plat_bta_mem(void *p) { (void)p; return -1; }

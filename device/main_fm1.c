@@ -254,6 +254,9 @@ void fm1_timer5_irq(void)
 #if FM1B_TRS
         uart_midi_poll();                           /* the TRS jack: same context, same queue */
 #endif
+#if FM1B_SMK
+        smk_bridge_poll();                          /* the keyboard's pads, faders and wheels as MIDI in: same queue */
+#endif
     }
 #ifdef APP_TICK
 #if FM1B_T5_APP_DIV == FM1B_T5_WRAP
@@ -1257,6 +1260,7 @@ static void fm1_main(void)
 #endif
         rails_boot[0] = fm1_p33_read(FM1_P3_ANA_CON6);
         rails_boot[1] = fm1_p33_read(FM1_P3_ANA_CON9);
+#if !FM1B_SMK   /* (the SMK-37 family: its own board's supplies and clock as its boot loader left them, as DUELL runs them) */
         for (rails_tries = 1; ; rails_tries++) {
             fm1_vdc14_raise(7);                     /* M-VAVE's own supplies before anything loads them: 1.60 V, */
             fm1_sysvdd_raise(15);
@@ -1274,7 +1278,20 @@ static void fm1_main(void)
                                                      * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
         fm1_clock_read(clock_boot);
         clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
+#else
+        power_boot[0] = fm1_p33_read(FM1_P3_ANA_CON0);
+        power_boot[1] = fm1_p33_read(FM1_P3_ANA_CON5);
+        power_boot[2] = fm1_p33_read(FM1_P3_ANA_CON7);
+        power_boot[3] = fm1_p33_read(FM1_P3_WLDO12_AUTO);
+        fm1_clock_read(clock_boot);
+#endif
+#if FM1B_SMK
+        smk_jedec = FL_FAR(fl_jedec_ram)();
+        flash_ok = FM1B_FLASH_JEDEC_OK(smk_jedec);  /* a 1 MiB part, else RAM only (the key and pad curves: the stock
+                                                     * defaults, smk_input.h, as DUELL plays them) */
+#else
         flash_ok = FM1B_FLASH_JEDEC_OK(FL_FAR(fl_jedec_ram)());   /* a known 1 MiB part, else RAM only */
+#endif
 #if FM1B_WIFI || FM1B_BLE
         if (flash_ok)
             FL_FAR(fl_uid_ram)(flash_uid);
@@ -1362,8 +1379,10 @@ static void fm1_main(void)
     fm1_guard_lock_top();
     fm1_irq_enable_all();
     fm1_delay_ms(30);
+#if !FM1B_SMK                                       /* (the SMK-37 family's table is fixed: panel.c) */
     if ((fm1_in.buttons & 3u) == 3u)
         panel_setup();                              /* OCT- + OCT+ held at power-on */
+#endif
     if (fm1_in.buttons & (1u << panel.btn[B_REC]))
         enter_uboot("UPDATE MODE (REC)");           /* REC held at power-on: the chip's update mode, the same key as
                                                      * m-bootloader's (which takes it first when it is installed): a way
@@ -1401,6 +1420,9 @@ static void fm1_main(void)
             bootguard.pending = 0;
             bootguard.failed = 0;
         }
+#if FM1B_SMK
+        smk_volume_poll();                          /* no MASTER knob: < and > are VOLUME; KNOB BANK (plat_smk.c) */
+#endif
         {   /* MASTER: smoothed, 0..4092; with the keys' readings on, the scan owns the converter and reads it too */
             int32_t a = fm1_an.con || fm1_an.pend ? (int32_t)fm1_an.master : fm1_adc_read(FM1_ADC_MASTER);
             if (a >= 0) {

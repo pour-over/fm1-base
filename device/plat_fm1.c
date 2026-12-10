@@ -3,6 +3,9 @@
 /* fm1-base on the FM-1: plat.h over felucca-bsp's chip and board layers, the panel map, the USB rings and storage.
  * Part of the unity build (unity.c), after usb.c, storage.c and panel.c. */
 
+#if FM1B_SMK
+#include "plat_smk.c"                       /* the SMK-37 family's buttons, knobs, keys, lights and volume */
+#else
 uint32_t plat_ms(void) { return fm1_ms; }
 
 /* remote control over USB-MIDI (main_fm1.c remote_frame, tools/fm1_remote.py): buttons and keys held, turns and
@@ -175,6 +178,7 @@ void plat_leds(uint32_t buttons, uint32_t keys)    /* PLAY green, unless red (re
     }
     plat_lights(b, keys, dim, 0, glow_on ? 2 : 0);
 }
+#endif /* !FM1B_SMK */
 
 /* the 1 kHz tick (app_tick) runs in the timer interrupt: the main loop locks it out around what they share. The lock
  * nests and restores the interrupts as it found them (plat_lock.c); MIDI sent from the tick itself needs none (nothing
@@ -384,6 +388,10 @@ int plat_midi_in(uint32_t *pkt, int *port)
 void plat_midi_send(uint32_t pkt, uint32_t to)    /* the main loop's and the tick's rings are shared */
 {
     uint32_t f = 0;
+#if FM1B_SMK
+    if (smk_midi_out(pkt))                        /* (the keyboard's own knobs' counts: kept, not sent) */
+        return;
+#endif
     if (!in_tick)
         f = plat_lock();
     if (to & TO_USB) {
@@ -425,6 +433,10 @@ const char *plat_usb_host_name(void) { return ""; }
 
 /* the keys' velocity and pressure (APP_KEY_SENSE): felucca-bsp's analog rows, as fm1-ctl and fm1-monk read them (the
  * converter's clock, a held key driven, the top row probed). Off, the converter is the main loop's (MASTER). */
+#if FM1B_SMK
+void plat_sense(int on) { (void)on; }            /* (the keys' velocity is the scan's own here) */
+uint32_t plat_analog_mask(void) { return 0; }
+#else
 void plat_sense(int on)
 {
     if (!on) {
@@ -449,6 +461,7 @@ uint32_t plat_analog_mask(void)
                 m |= 1u << (FM1_KEYMAP[r][c] - 14);
     return m;
 }
+#endif
 
 #if FM1B_WIFI || FM1B_BLE
 const uint8_t *plat_chip_uid(void) { return flash_ok ? flash_uid : 0; }

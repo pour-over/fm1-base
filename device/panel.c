@@ -18,32 +18,55 @@ typedef struct {
 } panel_t;
 panel_t panel __attribute__((section(".noinit")));
 
+#if FM1B_SMK
+/* The SMK-37 family (the EROK MKE-P37), fixed: no calibration. Its buttons (boards/smk37/smk_input.h): 0 KNOB BANK,
+ * 1 FADER BANK, 2 <, 3 >, 4 OCT-, 5 OCT+, 6 ARP, 7 NOTE REPEAT, 8 SCALE, 9 CHORD, 10 GLOBE, 11 BT, 12 PATCH, 13 PARA,
+ * 14 FX, 15 SEQ, 16 PLAY, 17 REC. The labels on them: FX FX, SEL BT, ENV SCALE, LFO CHORD, EDIT PARA, GLO GLOBE,
+ * HOME PATCH, SAVE FADER BANK, ARP ARP, SEQ SEQ, PLAY PLAY, REC REC, OCT- OCT-, OCT+ OCT+ (KNOB BANK, < and >:
+ * plat_smk.c's). Its eight knobs are plat_smk.c's too (the roles' encoders here: none) */
+#define PANEL_NBTN 18u
+#define PANEL_NENC 8u
+static const panel_t PANEL_DEFAULT = {
+    PANEL_MAGIC,
+    {14, 11, 8, 9, 13, 10, 12, 1, 6, 15, 16, 17, 4, 5},
+    {0, 1, 2, 3, 4, 5, 6},
+    {1, 1, 1, 1, 1, 1, 1},
+};
+#else
+#define PANEL_NBTN 14u
+#define PANEL_NENC 7u
 static const panel_t PANEL_DEFAULT = {
     PANEL_MAGIC,
     {2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0, 1},
     {0, 1, 6, 2, 3, 4, 5},
     {1, 1, 1, 1, 1, 1, 1},
 };
+#endif
 
 static int panel_valid(const panel_t *p)
 {
     uint32_t i, ok = p->magic == PANEL_MAGIC;
     for (i = 0; ok && i < NB; i++)
-        ok = p->btn[i] < 14u;
+        ok = p->btn[i] < PANEL_NBTN;
     for (i = 0; ok && i < NE; i++)
-        ok = p->enc[i] < 7u && (p->dir[i] == 1 || p->dir[i] == -1);
+        ok = p->enc[i] < PANEL_NENC && (p->dir[i] == 1 || p->dir[i] == -1);
     return (int)ok;
 }
 
 static void panel_init(void)
 {
+#if FM1B_SMK
+    panel = PANEL_DEFAULT;                       /* (fixed: an FM-1's table in the store is never this board's) */
+#else
     panel_t p;
     if (plat_store_load(OBJ_PANEL, &p, sizeof p) == (int)sizeof p && panel_valid(&p))
         panel = p;
     if (!panel_valid(&panel))
         panel = PANEL_DEFAULT;
+#endif
 }
 
+#if !FM1B_SMK
 #define SETUP_IDLE_MS 30000u
 static void panel_setup(void)
 {
@@ -108,3 +131,4 @@ timeout:
     panel = old;
     lcd_fill(0, 0, 240, 240, C_BLACK);
 }
+#endif
